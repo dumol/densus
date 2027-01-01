@@ -10,6 +10,16 @@ from kerning import read_kerning
 # Common punctuation that isn't in ASCII, without dashes
 PUNCTUATION = {ord(sign) for sign in "«»‘’‚‛“”„‟†‡…‰′″‹›€"}
 
+# Emoji and similar symbols are left to other fonts.
+REMOVED = (
+    (0x2600, 0x26FF),    # Miscellaneous Symbols
+    (0x2702, 0x27BF),    # Dingbats
+    (0x1F300, 0x1F5FF),  # Miscellaneous Symbols and Pictographs
+    (0x1F600, 0x1F64F),  # Emoticons
+    (0x1F680, 0x1F6FF),  # Transport and Map Symbols
+    (0x1F900, 0x1F9FF),  # Supplemental Symbols and Pictographs
+)
+
 def old_kerning(path):
     """Reads the pairs of the old-style kern table, by glyph number."""
     with open(path, "rb") as file:
@@ -52,6 +62,21 @@ def script_problems(font):
             if (tag in ("ccmp", "liga", "kern", "mark", "mkmk")
                     and used & {"latn", "grek", "cyrl"} and "DFLT" not in used):
                 yield "%s is not in the DFLT script" % lookup
+
+def symbol_problems(font):
+    """Checks that the removed symbols don't come back."""
+    codes = set()
+    for glyph in font.glyphs():
+        codes.update([glyph.unicode], [other[0] for other in glyph.altuni or ()])
+    found = sorted(code for code in codes
+                   if any(start <= code <= end for start, end in REMOVED))
+    if found:
+        yield "%d removed symbols are back, such as U+%04X" % (len(found), found[0])
+
+    # Hexagrams and tetragrams are drawn with lines that came from those symbols.
+    for code in (*range(0x4DC0, 0x4E00), *range(0x1D300, 0x1D357)):
+        if code in codes and font[code].foreground.isEmpty() and not font[code].references:
+            yield "U+%04X is empty" % code
 
 def kerning_problems(font, path):
     """Checks pairs that are easy to get wrong."""
@@ -196,6 +221,7 @@ def problems(path, version):
     if not font.getTableData("fpgm"):
         yield "not hinted by ttfautohint"
 
+    yield from symbol_problems(font)
     yield from script_problems(font)
 
     # FontForge adds .null, a glyph without a width, which is never shown.
